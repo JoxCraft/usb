@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 
 # Fixed delay: 10 minutes from the moment you run "break".
-$DelaySeconds = 10
+$DelaySeconds = 600
 $YoutubeUrl = 'https://www.youtube.com/'
 $ProfileDir = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
 $LogPath = Join-Path $PSScriptRoot 'launcher.log'
