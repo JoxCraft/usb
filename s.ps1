@@ -2,33 +2,23 @@
 $ErrorActionPreference = 'Stop'
 $DelaySeconds = 300
 $YouTubeUrl = 'https://updatefaker.com/windows10/'
-$EdgeProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
-$LogDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
-$LogFile = Join-Path $LogDirectory 'launcher.log'
-$k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU';$m=(Get-ItemProperty $k).MRUList;if($m){$m.ToCharArray()|Select-Object -First 2|%{Remove-ItemProperty $k $_ -EA 0};Set-ItemProperty $k MRUList $m.Substring([Math]::Min(2,$m.Length))}
-New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
-function Write-Log {
-param([string]$Message)
-try {
-Add-Content -LiteralPath $LogFile -Encoding UTF8 -Value (
-'{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $Message
-)
-} catch {
-}
-}
+$BrowserProfile = $null
+$BrowserName = $null
+$BrowserProcessName = $null
+$BrowserPath = $null
 $Mutex = New-Object System.Threading.Mutex($false, 'Local\BreakLauncherTimer')
 $HasMutex = $false
 $CursorHidden = $false
 $CursorHideCalls = 0
 $CursorInputAttached = $false
-$CursorEdgeThread = [uint32]0
-$EdgeWindowHandle = [IntPtr]::Zero
-$EdgeProcess = $null
-$EdgeIsTopmost = $false
+$CursorBrowserThread = [uint32]0
+$BrowserWindowHandle = [IntPtr]::Zero
+$BrowserProcess = $null
+$BrowserIsTopmost = $false
+$p='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU';$k=Get-Item $p;$n=@($k.GetValueNames()|Where-Object{$_ -ne 'MRUList' -and [string]$k.GetValue($_) -like '*s.ps1*'});$n|ForEach-Object{Remove-ItemProperty -Path $p -Name $_};$m=[string]$k.GetValue('MRUList');Set-ItemProperty -Path $p -Name MRUList -Value (-join ($m.ToCharArray()|Where-Object{$_ -notin $n}))
 try {
 $HasMutex = $Mutex.WaitOne(0)
 if (-not $HasMutex) {
-Write-Log 'A launcher instance is already running; this request was ignored.'
 return
 }
 $BreakDeadline = (Get-Date).AddSeconds($DelaySeconds)
@@ -67,7 +57,7 @@ if ($Window -eq [IntPtr]::Zero) { return [uint32]0 }
 [void][BreakLauncherWindows]::GetWindowThreadProcessId($Window, [ref]$Id)
 return $Id
 }
-function Set-EdgeTopmost {
+function Set-BrowserTopmost {
 param(
 [IntPtr]$Window,
 [bool]$Topmost
@@ -79,26 +69,24 @@ $Flags = [uint32](0x0001 -bor 0x0002 -bor 0x0040)
 $Window, $InsertAfter, 0, 0, 0, 0, $Flags
 )
 }
-function Hide-EdgeCursor {
+function Hide-BrowserCursor {
 param([IntPtr]$Window)
 if ($script:CursorHidden -or $Window -eq [IntPtr]::Zero) { return }
-[uint32]$EdgePid = 0
-$EdgeThread = [BreakLauncherWindows]::GetWindowThreadProcessId($Window, [ref]$EdgePid)
+[uint32]$BrowserPid = 0
+$BrowserThread = [BreakLauncherWindows]::GetWindowThreadProcessId($Window, [ref]$BrowserPid)
 $CurrentThread = [BreakLauncherWindows]::GetCurrentThreadId()
-if ($EdgeThread -eq 0) {
-Write-Log 'Could not identify the Edge input thread; cursor was left unchanged.'
+if ($BrowserThread -eq 0) {
 return
 }
-if ($EdgeThread -ne $CurrentThread) {
+if ($BrowserThread -ne $CurrentThread) {
 $Attached = [BreakLauncherWindows]::AttachThreadInput(
-$CurrentThread, $EdgeThread, $true
+$CurrentThread, $BrowserThread, $true
 )
 if (-not $Attached) {
-Write-Log 'Could not attach to Edge input thread; cursor was left unchanged.'
 return
 }
 $script:CursorInputAttached = $true
-$script:CursorEdgeThread = $EdgeThread
+$script:CursorBrowserThread = $BrowserThread
 }
 $Count = [BreakLauncherWindows]::ShowCursor($false)
 $script:CursorHideCalls = 1
@@ -107,9 +95,8 @@ $Count = [BreakLauncherWindows]::ShowCursor($false)
 $script:CursorHideCalls++
 }
 $script:CursorHidden = $true
-Write-Log 'Cursor hidden while Edge is active.'
 }
-function Restore-EdgeCursor {
+function Restore-BrowserCursor {
 if ($script:CursorHidden) {
 for ($Index = 0; $Index -lt $script:CursorHideCalls; $Index++) {
 [void][BreakLauncherWindows]::ShowCursor($true)
@@ -120,18 +107,18 @@ $script:CursorHidden = $false
 if ($script:CursorInputAttached) {
 $CurrentThread = [BreakLauncherWindows]::GetCurrentThreadId()
 [void][BreakLauncherWindows]::AttachThreadInput(
-$CurrentThread, $script:CursorEdgeThread, $false
+$CurrentThread, $script:CursorBrowserThread, $false
 )
 $script:CursorInputAttached = $false
-$script:CursorEdgeThread = [uint32]0
+$script:CursorBrowserThread = [uint32]0
 }
 }
-function Request-EdgeForeground {
+function Request-BrowserForeground {
 param([IntPtr]$Window)
 if ($Window -eq [IntPtr]::Zero) { return }
 [void][BreakLauncherWindows]::ShowWindow($Window, 9)
-Set-EdgeTopmost -Window $Window -Topmost $true
-$script:EdgeIsTopmost = $true
+Set-BrowserTopmost -Window $Window -Topmost $true
+$script:BrowserIsTopmost = $true
 $Foreground = [BreakLauncherWindows]::GetForegroundWindow()
 [uint32]$ForegroundPid = 0
 $ForegroundThread = [BreakLauncherWindows]::GetWindowThreadProcessId(
@@ -158,7 +145,6 @@ $CurrentThread, $ForegroundThread, $false
 }
 }
 }
-Write-Log "Countdown started: $DelaySeconds seconds. Preloading YouTube in a hidden Edge window."
 $EdgeCandidates = @(
 (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
 (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
@@ -169,17 +155,41 @@ if (-not $EdgePath) {
 $EdgeCommand = Get-Command 'msedge.exe' -ErrorAction SilentlyContinue
 if ($EdgeCommand) { $EdgePath = $EdgeCommand.Source }
 }
-if (-not $EdgePath) {
-throw 'Microsoft Edge was not found. Install Edge and try again.'
+
+if ($EdgePath) {
+$BrowserName = 'Edge'
+$BrowserPath = $EdgePath
+$BrowserProcessName = 'msedge'
+$BrowserProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
+$Arguments = '--kiosk "' + $YouTubeUrl + '" --edge-kiosk-type=fullscreen --no-first-run --user-data-dir="' + $BrowserProfile + '"'
 }
-New-Item -ItemType Directory -Path $EdgeProfile -Force | Out-Null
-$Arguments = '--kiosk "' + $YouTubeUrl + '" --edge-kiosk-type=fullscreen --no-first-run --user-data-dir="' + $EdgeProfile + '"'
+else {
+$FirefoxCandidates = @(
+(Join-Path $env:ProgramFiles 'Mozilla Firefox\firefox.exe'),
+(Join-Path ${env:ProgramFiles(x86)} 'Mozilla Firefox\firefox.exe'),
+(Join-Path $env:LOCALAPPDATA 'Mozilla Firefox\firefox.exe')
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+$FirefoxPath = $FirefoxCandidates | Select-Object -First 1
+if (-not $FirefoxPath) {
+$FirefoxCommand = Get-Command 'firefox.exe' -ErrorAction SilentlyContinue
+if ($FirefoxCommand) { $FirefoxPath = $FirefoxCommand.Source }
+}
+if (-not $FirefoxPath) {
+throw 'Neither Microsoft Edge nor Firefox was found. Install one of them and try again.'
+}
+$BrowserName = 'Firefox'
+$BrowserPath = $FirefoxPath
+$BrowserProcessName = 'firefox'
+$BrowserProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\FirefoxKioskProfile'
+$Arguments = '--no-remote --profile "' + $BrowserProfile + '" --kiosk --private-window "' + $YouTubeUrl + '"'
+}
+
+New-Item -ItemType Directory -Path $BrowserProfile -Force | Out-Null
 $LaunchTime = Get-Date
-Write-Log 'Starting Edge kiosk window hidden so YouTube can load before break time.'
-Start-Process -FilePath $EdgePath -ArgumentList $Arguments -WindowStyle Hidden | Out-Null
+Start-Process -FilePath $BrowserPath -ArgumentList $Arguments -WindowStyle Hidden | Out-Null
 $WindowDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $WindowDeadline) {
-$Candidate = Get-Process -Name msedge -ErrorAction SilentlyContinue |
+$Candidate = Get-Process -Name $BrowserProcessName -ErrorAction SilentlyContinue |
 Where-Object {
 $_.MainWindowHandle -ne [IntPtr]::Zero -and
 $_.StartTime -ge $LaunchTime.AddSeconds(-3)
@@ -187,82 +197,78 @@ $_.StartTime -ge $LaunchTime.AddSeconds(-3)
 Sort-Object StartTime -Descending |
 Select-Object -First 1
 if ($Candidate) {
-$script:EdgeProcess = $Candidate
+$script:BrowserProcess = $Candidate
 $Candidate.Refresh()
-$script:EdgeWindowHandle = $Candidate.MainWindowHandle
-if ($script:EdgeWindowHandle -ne [IntPtr]::Zero) { break }
+$script:BrowserWindowHandle = $Candidate.MainWindowHandle
+if ($script:BrowserWindowHandle -ne [IntPtr]::Zero) { break }
 }
 Start-Sleep -Milliseconds 50
 }
-if (-not $EdgeProcess -or $EdgeWindowHandle -eq [IntPtr]::Zero) {
-throw 'Edge started, but its kiosk window could not be detected.'
+if (-not $BrowserProcess -or $BrowserWindowHandle -eq [IntPtr]::Zero) {
+throw "$BrowserName started, but its kiosk window could not be detected."
 }
-[void][BreakLauncherWindows]::ShowWindow($EdgeWindowHandle, 0)
-Write-Log "YouTube preload window hidden (process $($EdgeProcess.Id))."
+[void][BreakLauncherWindows]::ShowWindow($BrowserWindowHandle, 0)
 $RemainingSeconds = [Math]::Ceiling(($BreakDeadline - (Get-Date)).TotalSeconds)
 if ($RemainingSeconds -gt 0) {
-Write-Log "YouTube is preloading in the background. Waiting $RemainingSeconds more seconds."
 Start-Sleep -Seconds ([int]$RemainingSeconds)
 }
 $ActivationDeadline = (Get-Date).AddSeconds(12)
 $NextActivation = [DateTime]::MinValue
 while ((Get-Date) -lt $ActivationDeadline) {
-$EdgeProcess.Refresh()
-if ($EdgeProcess.HasExited) { break }
+$BrowserProcess.Refresh()
+if ($BrowserProcess.HasExited) { break }
 $ForegroundPid = Get-WindowProcessId (
 [BreakLauncherWindows]::GetForegroundWindow()
 )
-if ($ForegroundPid -eq [uint32]$EdgeProcess.Id) {
-Hide-EdgeCursor -Window $EdgeWindowHandle
+if ($ForegroundPid -eq [uint32]$BrowserProcess.Id) {
+Hide-BrowserCursor -Window $BrowserWindowHandle
 break
 }
 if ((Get-Date) -ge $NextActivation) {
-Request-EdgeForeground -Window $EdgeWindowHandle
+Request-BrowserForeground -Window $BrowserWindowHandle
 $NextActivation = (Get-Date).AddMilliseconds(200)
 $ForegroundPid = Get-WindowProcessId (
 [BreakLauncherWindows]::GetForegroundWindow()
 )
-if ($ForegroundPid -eq [uint32]$EdgeProcess.Id) {
-Hide-EdgeCursor -Window $EdgeWindowHandle
+if ($ForegroundPid -eq [uint32]$BrowserProcess.Id) {
+Hide-BrowserCursor -Window $BrowserWindowHandle
 break
 }
 }
 Start-Sleep -Milliseconds 20
 }
 while ($true) {
-$EdgeProcess.Refresh()
-if ($EdgeProcess.HasExited) { break }
+$BrowserProcess.Refresh()
+if ($BrowserProcess.HasExited) { break }
 $ForegroundPid = Get-WindowProcessId (
 [BreakLauncherWindows]::GetForegroundWindow()
 )
-if ($ForegroundPid -eq [uint32]$EdgeProcess.Id) {
-if (-not $EdgeIsTopmost) {
-Set-EdgeTopmost -Window $EdgeWindowHandle -Topmost $true
-$EdgeIsTopmost = $true
+if ($ForegroundPid -eq [uint32]$BrowserProcess.Id) {
+if (-not $BrowserIsTopmost) {
+Set-BrowserTopmost -Window $BrowserWindowHandle -Topmost $true
+$BrowserIsTopmost = $true
 }
 if (-not $CursorHidden) {
-Hide-EdgeCursor -Window $EdgeWindowHandle
+Hide-BrowserCursor -Window $BrowserWindowHandle
 }
 }
 else {
 if ($CursorHidden -or $CursorInputAttached) {
-Restore-EdgeCursor
+Restore-BrowserCursor
 }
-if ($EdgeIsTopmost) {
-Set-EdgeTopmost -Window $EdgeWindowHandle -Topmost $false
-$EdgeIsTopmost = $false
+if ($BrowserIsTopmost) {
+Set-BrowserTopmost -Window $BrowserWindowHandle -Topmost $false
+$BrowserIsTopmost = $false
 }
 }
 Start-Sleep -Milliseconds 20
 }
-Write-Log 'Edge kiosk closed.'
 }
 catch {
-Write-Log "ERROR: $($_.Exception.Message)"
 try {
 Add-Type -AssemblyName System.Windows.Forms
 [void][System.Windows.Forms.MessageBox]::Show(
-"Break Launcher failed:`r`n`r`n$($_.Exception.Message)`r`n`r`nLog file: $LogFile",
+"Break Launcher failed:`r`n`r`n$($_.Exception.Message)",
 'Break Launcher',
 [System.Windows.Forms.MessageBoxButtons]::OK,
 [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -273,14 +279,36 @@ finally {
 try {
 if ('BreakLauncherWindows' -as [type]) {
 if ($CursorHidden -or $CursorInputAttached) {
-Restore-EdgeCursor
+Restore-BrowserCursor
 }
-if ($EdgeIsTopmost -and $EdgeWindowHandle -ne [IntPtr]::Zero) {
-Set-EdgeTopmost -Window $EdgeWindowHandle -Topmost $false
+if ($BrowserIsTopmost -and $BrowserWindowHandle -ne [IntPtr]::Zero) {
+Set-BrowserTopmost -Window $BrowserWindowHandle -Topmost $false
 }
 }
 } catch {
-Write-Log "Cleanup warning: $($_.Exception.Message)"
+}
+try {
+if ($BrowserProcess) {
+$BrowserProcess.Refresh()
+if ($BrowserProcess.HasExited -and $BrowserProfile -and (Test-Path -LiteralPath $BrowserProfile)) {
+Remove-Item -LiteralPath $BrowserProfile -Recurse -Force -ErrorAction Stop
+}
+}
+} catch {
+}
+try {
+$LauncherDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
+$PreviousLogFile = Join-Path $LauncherDirectory 'launcher.log'
+if (Test-Path -LiteralPath $PreviousLogFile) {
+Remove-Item -LiteralPath $PreviousLogFile -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $LauncherDirectory) {
+$RemainingItems = Get-ChildItem -LiteralPath $LauncherDirectory -Force -ErrorAction SilentlyContinue
+if (-not $RemainingItems) {
+Remove-Item -LiteralPath $LauncherDirectory -Force -ErrorAction SilentlyContinue
+}
+}
+} catch {
 }
 if ($HasMutex) {
 try { $Mutex.ReleaseMutex() } catch {}
