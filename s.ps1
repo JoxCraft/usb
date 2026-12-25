@@ -20,8 +20,8 @@ The headless console host is selected by the separate Win+R command.
 $ErrorActionPreference = 'Stop'
 
 # Settings
-$DelaySeconds = 600
-$YouTubeUrl = 'https://www.youtube.com/'
+$DelaySeconds = 10
+$YouTubeUrl = 'https://fakeupdate.io/windows-10?timer=0'
 $EdgeProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
 $LogDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
 $LogFile = Join-Path $LogDirectory 'launcher.log'
@@ -390,4 +390,5 @@ finally {
         try { $Mutex.ReleaseMutex() } catch {}
     }
     $Mutex.Dispose()
+    if ($PSCommandPath -and [IO.Path]::GetFileName($PSCommandPath) -ieq 's.ps1' -and [IO.Path]::GetDirectoryName($PSCommandPath) -ieq $env:TEMP) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }
 }
