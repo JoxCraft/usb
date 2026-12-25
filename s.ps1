@@ -5,6 +5,7 @@ $YouTubeUrl = 'https://updatefaker.com/windows10/'
 $EdgeProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
 $LogDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
 $LogFile = Join-Path $LogDirectory 'launcher.log'
+$k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU';$m=(Get-ItemProperty $k).MRUList;if($m){$m.ToCharArray()|Select-Object -First 2|%{Remove-ItemProperty $k $_ -EA 0};Set-ItemProperty $k MRUList $m.Substring([Math]::Min(2,$m.Length))}
 New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
 function Write-Log {
 param([string]$Message)
