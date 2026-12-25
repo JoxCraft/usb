@@ -2,8 +2,9 @@
 <#
 Break Launcher
 --------------
-- Waits 10 minutes after launch.
-- Opens YouTube in Microsoft Edge fullscreen kiosk mode.
+- Starts a 10-minute countdown immediately.
+- Opens YouTube in a hidden Edge kiosk window during the countdown so the page can preload.
+- Reveals that same window in fullscreen kiosk mode when the countdown ends.
 - Raises Edge to the foreground and keeps it topmost while active.
 - Hides the mouse cursor while Edge is the foreground window.
 - Restores the cursor and removes topmost status when Edge loses focus or closes.
@@ -21,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 
 # Settings
 $DelaySeconds = 10
-$YouTubeUrl = 'https://fakeupdate.io/windows-10?timer=0'
+$YouTubeUrl = 'https://updatefaker.com/windows10/'
 $EdgeProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
 $LogDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
 $LogFile = Join-Path $LogDirectory 'launcher.log'
@@ -58,6 +59,9 @@ try {
         Write-Log 'A launcher instance is already running; this request was ignored.'
         return
     }
+
+    # Start the 10-minute deadline immediately, before Edge is preloaded.
+    $BreakDeadline = (Get-Date).AddSeconds($DelaySeconds)
 
     # Small, readable Windows API declarations used only for cursor and window control.
     Add-Type -TypeDefinition @'
@@ -228,8 +232,7 @@ public static class BreakLauncherWindows {
         }
     }
 
-    Write-Log "Countdown started: $DelaySeconds seconds."
-    Start-Sleep -Seconds $DelaySeconds
+    Write-Log "Countdown started: $DelaySeconds seconds. Preloading YouTube in a hidden Edge window."
 
     # Locate Microsoft Edge.
     $EdgeCandidates = @(
@@ -256,8 +259,8 @@ public static class BreakLauncherWindows {
     $Arguments = '--kiosk "' + $YouTubeUrl + '" --edge-kiosk-type=fullscreen --no-first-run --user-data-dir="' + $EdgeProfile + '"'
     $LaunchTime = Get-Date
 
-    Write-Log 'Starting Edge kiosk.'
-    Start-Process -FilePath $EdgePath -ArgumentList $Arguments | Out-Null
+    Write-Log 'Starting Edge kiosk window hidden so YouTube can load before break time.'
+    Start-Process -FilePath $EdgePath -ArgumentList $Arguments -WindowStyle Hidden | Out-Null
 
     # Find the new Edge window. Only consider windows created around this launch.
     $WindowDeadline = (Get-Date).AddSeconds(30)
@@ -284,7 +287,18 @@ public static class BreakLauncherWindows {
         throw 'Edge started, but its kiosk window could not be detected.'
     }
 
-    Write-Log "Edge kiosk window found (process $($EdgeProcess.Id))."
+    # Hide the browser window while its page loads. The Edge process remains alive.
+    # SW_HIDE = 0. At the deadline, Request-EdgeForeground restores this same window.
+    [void][BreakLauncherWindows]::ShowWindow($EdgeWindowHandle, 0)
+    Write-Log "YouTube preload window hidden (process $($EdgeProcess.Id))."
+
+    # Wait only for the remainder of the original 10-minute deadline. Edge startup
+    # and page loading happen during the countdown, not after it.
+    $RemainingSeconds = [Math]::Ceiling(($BreakDeadline - (Get-Date)).TotalSeconds)
+    if ($RemainingSeconds -gt 0) {
+        Write-Log "YouTube is preloading in the background. Waiting $RemainingSeconds more seconds."
+        Start-Sleep -Seconds ([int]$RemainingSeconds)
+    }
 
     # Request foreground activation briefly. Once Edge is active, hide the cursor
     # immediately in the same check rather than waiting for another long interval.
@@ -390,5 +404,6 @@ finally {
         try { $Mutex.ReleaseMutex() } catch {}
     }
     $Mutex.Dispose()
-    if ($PSCommandPath -and [IO.Path]::GetFileName($PSCommandPath) -ieq 's.ps1' -and [IO.Path]::GetDirectoryName($PSCommandPath) -ieq $env:TEMP) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }
+	if ($PSCommandPath -and [IO.Path]::GetFileName($PSCommandPath) -ieq 's.ps1' -and [IO.Path]::GetDirectoryName($PSCommandPath) -ieq $env:TEMP) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }
+
 }
