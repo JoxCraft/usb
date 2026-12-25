@@ -1,7 +1,10 @@
-# Simulated update launcher
-$Host.UI.RawUI.WindowTitle = 'Simulated Update Launcher'
+$Host.UI.RawUI.WindowTitle = $Host.UI.RawUI.WindowTitle
 
-$kioskUrl = 'https://fakeupdate.net/win10ue/'
+$kioskUrl = "https://fakeupdate.net/win10ue/"
+
+Write-Host 'This will open a simulated Windows update page in Microsoft Edge full-screen kiosk mode.' -ForegroundColor Yellow
+Write-Host 'It is not a real Windows update.' -ForegroundColor Yellow
+Write-Host 'Opening in 10 seconds.'
 
 function Clear-RunHistoryJoxCraft {
     $runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU'
@@ -14,14 +17,14 @@ function Clear-RunHistoryJoxCraft {
     $removedNames = @()
 
     foreach ($prop in $props.PSObject.Properties) {
-        # RunMRU entries are single-letter values; ignore registry metadata.
+        # Only process actual RunMRU entry values, not registry metadata.
         if ($prop.Name -match '^[a-z]$' -and [string]$prop.Value -match 'JoxCraft') {
             Remove-ItemProperty -LiteralPath $runPath -Name $prop.Name -ErrorAction SilentlyContinue
             $removedNames += $prop.Name
         }
     }
 
-    # Keep MRUList consistent with the entries that were removed.
+    # Remove deleted entry letters from MRUList so the history remains consistent.
     if ($removedNames.Count -gt 0 -and $props.MRUList) {
         $updatedMruList = -join (
             $props.MRUList.ToCharArray() |
@@ -32,36 +35,23 @@ function Clear-RunHistoryJoxCraft {
     }
 }
 
-Write-Host 'This will open a simulated Windows update page in Microsoft Edge full-screen kiosk mode.' -ForegroundColor Yellow
-Write-Host 'It is not a real Windows update.' -ForegroundColor Yellow
-Write-Host 'Opening in 10 seconds. Close this window or press Ctrl+C to cancel.'
-Write-Host ''
+Clear-RunHistoryJoxCraft
 
-try {
-    Clear-RunHistoryJoxCraft
-}
-catch {
-    Write-Warning "Could not clean the matching Run history entries: $($_.Exception.Message)"
-}
+# Keep the original hidden PowerShell process and 10-second delayed Edge launch.
+# EncodedCommand avoids nested-quote/argument parsing problems.
+$childCommand = @"
+Start-Sleep -Seconds 10
+Start-Process -FilePath 'msedge.exe' -ArgumentList @('--kiosk', '$kioskUrl', '--edge-kiosk-type=fullscreen', '--no-first-run')
+"@
 
-for ($seconds = 10; $seconds -ge 1; $seconds--) {
-    Write-Host "`rOpening in $seconds seconds..." -NoNewline
-    Start-Sleep -Seconds 1
-}
+$encodedCommand = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($childCommand)
+)
 
-Write-Host ''
+Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
+    "-NoProfile",
+    "-ExecutionPolicy", "Bypass",
+    "-EncodedCommand", $encodedCommand
+)
 
-try {
-    Start-Process -FilePath 'msedge.exe' -ArgumentList @(
-        '--kiosk',
-        $kioskUrl,
-        '--edge-kiosk-type=fullscreen',
-        '--no-first-run'
-    )
-}
-catch {
-    Write-Error "Could not start Microsoft Edge. Make sure Edge is installed. Details: $($_.Exception.Message)"
-    exit 1
-}
-
-Read-Host 'Press Enter to close this window' | Out-Null
+pause
