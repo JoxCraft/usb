@@ -1,6 +1,6 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-$DelaySeconds = 10
+$DelaySeconds = 300
 $YouTubeUrl = 'https://updatefaker.com/windows10/'
 $EdgeProfile = Join-Path $env:LOCALAPPDATA 'BreakLauncher\EdgeKioskProfile'
 $LogDirectory = Join-Path $env:LOCALAPPDATA 'BreakLauncher'
